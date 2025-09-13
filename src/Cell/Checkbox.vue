@@ -3,6 +3,8 @@ import { computed } from 'vue';
 
 const props = defineProps<{
   modelValue: boolean;
+  height: number;
+  width: number;
 }>();
 
 const emit = defineEmits(['update:value']);
@@ -38,7 +40,7 @@ const checkmarkConfig = computed(() => ({
 </script>
 
 <template>
-  <v-group @click="toggleCheckbox" :config="{ cursor: 'pointer' }">
+  <v-group @click="toggleCheckbox" :config="{ height, width }">
     <v-rect :config="checkboxConfig" />
     <v-line v-if="value" :config="checkmarkConfig" />
   </v-group>

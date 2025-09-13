@@ -1,10 +1,48 @@
 <template>
   <div class="table-container" ref="containerRef" @wheel="handleWheel">
     <v-stage :config="stageSize" ref="stageRef">
+      <v-layer>
+        <v-group :config="{
+          x: -scrollPosition.x,
+
+          y: -scrollPosition.y
+        }" v-for="column in sortedColumns">
+          <v-rect
+
+              :config="{
+                width: cellWidth,
+                height: cellHeight,
+                fill: '#f4f4f5',
+              }"
+          >
+          </v-rect>
+
+          <v-text
+              :config="{
+                  x: column.order * cellWidth,
+                  text: column.title,
+                  width: cellWidth,
+                  height: cellHeight,
+                  padding: 4,
+                  verticalAlign: 'middle',
+                }"
+          >
+          </v-text>
+        </v-group>
+      </v-layer>
       <v-layer ref="tableLayer">
         <v-group :config="groupConfig">
-          <v-rect :config="totalSizeConfig" />
-          <v-group ref="cellGroup"></v-group>
+          <Cell
+              v-for="cell in visibleCells"
+              :key="cell.key"
+              :model-value="cell.value"
+              :x="cell.x"
+              :width="props.cellWidth"
+              :height="props.cellHeight"
+              :y="cell.y"
+              :column="cell.column"
+              @update:model-value="updateCellValue(cell.rowIndex, cell.column.order, $event)"
+          />
         </v-group>
       </v-layer>
     </v-stage>
@@ -18,39 +56,38 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from "vue";
-import { useElementSize } from '@vueuse/core';
-import Konva from 'konva';
+import {computed, onMounted, onUnmounted, ref, watchEffect} from "vue";
+import {useElementSize} from '@vueuse/core';
+import Cell from './Cell/index.vue';
+import {Column} from './types';
 
-const data: string[][] = Array.from({ length: 100000 }, (_, rowIndex) =>
-    Array.from({ length: 100 }, (_, colIndex) => `R${rowIndex + 1}C${colIndex + 1}`)
-);
+const props = defineProps<{
+  data: unknown[][];
+  columns: Column[];
+  cellWidth: number;
+  cellHeight: number;
+}>();
+
+const emit = defineEmits(['update:data']);
 
 const containerRef = ref<HTMLDivElement | null>(null);
-const { width, height } = useElementSize(containerRef);
+const {width, height} = useElementSize(containerRef);
 
 const stageRef = ref<any>(null);
 const tableLayer = ref<any>(null);
-const cellGroup = ref<any>(null);
 
-const cellWidth = 100;
-const cellHeight = 30;
-const scrollPosition = ref({ x: 0, y: 0 });
+const scrollPosition = ref({x: 0, y: 0});
 
-const totalWidth = computed(() => data[0].length * cellWidth);
-const totalHeight = computed(() => data.length * cellHeight);
+const sortedColumns = computed(() =>
+    props.columns.slice().sort((a, b) => a.order - b.order)
+);
+
+const totalWidth = computed(() => sortedColumns.value.length * props.cellWidth);
+const totalHeight = computed(() => props.data.length * props.cellHeight);
 
 const stageSize = computed(() => ({
   width: width.value,
   height: height.value,
-}));
-
-const totalSizeConfig = computed(() => ({
-  x: 0,
-  y: 0,
-  width: totalWidth.value,
-  height: totalHeight.value,
-  fill: 'white',
 }));
 
 const groupConfig = computed(() => ({
@@ -58,60 +95,46 @@ const groupConfig = computed(() => ({
   y: -scrollPosition.value.y,
 }));
 
-const visibleRowCount = computed(() => Math.ceil(height.value / cellHeight) + 1);
-const visibleColumnCount = computed(() => Math.ceil(width.value / cellWidth) + 1);
+const visibleRowCount = computed(() => Math.ceil(height.value / props.cellHeight) + 1);
+const visibleColumnCount = computed(() => Math.ceil(width.value / props.cellWidth) + 1);
 
-const startRowIndex = computed(() => Math.floor(scrollPosition.value.y / cellHeight));
-const startColumnIndex = computed(() => Math.floor(scrollPosition.value.x / cellWidth));
+const startRowIndex = computed(() => Math.max(0, Math.floor(scrollPosition.value.y / props.cellHeight) - 1));
+const startColumnIndex = computed(() => Math.max(0, Math.floor(scrollPosition.value.x / props.cellWidth) - 1));
 
-let cellShapes: Konva.Shape[] = [];
+const visibleCells = computed(() => {
+  const cells = [];
+  const endRowIndex = Math.min(startRowIndex.value + visibleRowCount.value, props.data.length);
+  const endColumnIndex = Math.min(startColumnIndex.value + visibleColumnCount.value, sortedColumns.value.length);
 
-const updateVisibleCells = () => {
-  const group = cellGroup.value?.getNode();
-  if (!group) return;
-
-  group.destroyChildren();
-  cellShapes = [];
-
-  const endRowIndex = Math.min(startRowIndex.value + visibleRowCount.value, data.length);
-  const endColumnIndex = Math.min(startColumnIndex.value + visibleColumnCount.value, data[0].length);
-
-  for (let i = startRowIndex.value; i < endRowIndex; i++) {
-    for (let j = startColumnIndex.value; j < endColumnIndex; j++) {
-      const rect = new Konva.Rect({
-        x: j * cellWidth,
-        y: i * cellHeight,
-        width: cellWidth,
-        height: cellHeight,
-        stroke: "lightgray",
-        strokeWidth: 1,
+  for (let rowIndex = startRowIndex.value; rowIndex < endRowIndex; rowIndex++) {
+    for (let colIndex = startColumnIndex.value; colIndex < endColumnIndex; colIndex++) {
+      const column = sortedColumns.value[colIndex];
+      cells.push({
+        key: `${rowIndex}-${column.order}`,
+        value: props.data[rowIndex][colIndex],
+        x: column.order * props.cellWidth,
+        y: rowIndex * props.cellHeight,
+        rowIndex,
+        column,
       });
-
-      const text = new Konva.Text({
-        x: j * cellWidth + 5,
-        y: i * cellHeight + 5,
-        text: data[i][j],
-        fontSize: 12,
-        fontFamily: "Arial",
-        fill: "black",
-      });
-
-      group.add(rect, text);
-      cellShapes.push(rect, text);
     }
   }
+  return cells;
+});
 
-  const layer = tableLayer.value?.getNode();
-  if (layer) {
-    layer.batchDraw();
-  }};
+const updateCellValue = (rowIndex: number, columnOrder: number, newValue: unknown) => {
+  const columnIndex = sortedColumns.value.findIndex(col => col.order === columnOrder);
+  const newData = [...props.data];
+  newData[rowIndex] = [...newData[rowIndex]];
+  newData[rowIndex][columnIndex] = newValue;
+  emit('update:data', newData);
+};
 
 const handleWheel = (e: WheelEvent) => {
   e.preventDefault();
   const newScrollY = Math.min(Math.max(0, scrollPosition.value.y + e.deltaY), totalHeight.value - height.value);
   const newScrollX = Math.min(Math.max(0, scrollPosition.value.x + e.deltaX), totalWidth.value - width.value);
-  scrollPosition.value = { x: newScrollX, y: newScrollY };
-  requestAnimationFrame(updateVisibleCells);
+  scrollPosition.value = {x: newScrollX, y: newScrollY};
 };
 
 const verticalScrollbarThumbStyle = computed(() => {
@@ -149,8 +172,7 @@ const onVerticalDrag = (e: MouseEvent) => {
   const containerRect = containerRef.value.getBoundingClientRect();
   const scrollPercentage = (e.clientY - containerRect.top) / containerRect.height;
   const newScrollTop = scrollPercentage * (totalHeight.value - height.value);
-  scrollPosition.value = { ...scrollPosition.value, y: newScrollTop };
-  requestAnimationFrame(updateVisibleCells);
+  scrollPosition.value = {...scrollPosition.value, y: newScrollTop};
 };
 
 const onHorizontalDrag = (e: MouseEvent) => {
@@ -158,8 +180,7 @@ const onHorizontalDrag = (e: MouseEvent) => {
   const containerRect = containerRef.value.getBoundingClientRect();
   const scrollPercentage = (e.clientX - containerRect.left) / containerRect.width;
   const newScrollLeft = scrollPercentage * (totalWidth.value - width.value);
-  scrollPosition.value = { ...scrollPosition.value, x: newScrollLeft };
-  requestAnimationFrame(updateVisibleCells);
+  scrollPosition.value = {...scrollPosition.value, x: newScrollLeft};
 };
 
 const stopDrag = () => {
@@ -173,15 +194,20 @@ onMounted(() => {
   if (stage) {
     stage.container().style.position = 'absolute';
   }
-  updateVisibleCells();
 });
 
 onUnmounted(() => {
-  cellShapes.forEach(shape => shape.destroy());
-  cellShapes = [];
+  stopDrag();
 });
 
+watchEffect(() => {
+  const layer = tableLayer.value?.getNode();
+  if (layer) {
+    layer.batchDraw();
+  }
+});
 </script>
+
 
 <style scoped>
 .table-container {
